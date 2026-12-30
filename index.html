@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ระบบติดตามเอกสารรับเข้า-ส่งออก</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap');
+    body { font-family: 'Sarabun', sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <!-- Login Lock Screen -->
+  <div id="loginScreen" class="fixed inset-0 bg-indigo-900 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-5 text-center">
+      <div class="w-14 h-14 bg-indigo-100 text-indigo-700 rounded-full flex items-center justify-center mx-auto">
+        <i data-lucide="id-card" class="w-7 h-7"></i>
+      </div>
+      <div>
+        <h2 class="text-xl font-bold text-slate-800">เข้าสู่ระบบด้วยรหัสพนักงาน</h2>
+        <p class="text-xs text-slate-500 mt-1">ระบบติดตามเอกสารรับเข้า-ส่งออก (เฉพาะทีม HR)</p>
+      </div>
+      <form onsubmit="handleLogin(event)" class="space-y-3">
+        <input id="empIdInput" type="text" required autocomplete="username" placeholder="กรอกรหัสพนักงาน เช่น 650001"
+          class="w-full border border-slate-300 rounded-lg px-4 py-2.5 text-center text-sm tracking-wider focus:ring-2 focus:ring-indigo-500 outline-none">
+        <p id="loginError" class="text-xs text-rose-600 hidden">ไม่พบรหัสพนักงานนี้ในระบบ กรุณาตรวจสอบอีกครั้ง</p>
+        <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 rounded-lg text-sm transition">
+          เข้าสู่ระบบ
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 hidden items-center justify-center">
+    <div class="bg-white rounded-xl p-6 shadow-xl flex items-center gap-3">
+      <div class="w-6 h-6 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+      <span id="loadingText" class="font-medium text-slate-700">กำลังเชื่อมต่อ Google Sheets...</span>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden bg-slate-800 text-white px-4 py-3 rounded-lg shadow-lg text-sm"></div>
+
+  <!-- Header -->
+  <header class="bg-indigo-700 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <i data-lucide="file-spreadsheet" class="w-8 h-8"></i>
+        <div>
+          <h1 class="text-xl font-bold leading-tight">ระบบติดตามเอกสารรับเข้า-ส่งออก</h1>
+          <p class="text-indigo-200 text-xs flex flex-wrap items-center gap-2">
+            <span id="currentUserBadge">รอเข้าสู่ระบบ</span>
+            <span id="connStatus" class="px-2 py-0.5 rounded-full bg-indigo-800 text-[11px]">ออฟไลน์</span>
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="loadData()" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-2 rounded-lg text-sm flex items-center gap-1.5 transition">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i> รีเฟรช
+        </button>
+        <button onclick="exportCSV()" class="bg-emerald-600 hover:bg-emerald-500 px-3 py-2 rounded-lg text-sm flex items-center gap-1.5 transition">
+          <i data-lucide="download" class="w-4 h-4"></i> ส่งออก CSV
+        </button>
+        <button onclick="logout()" class="bg-rose-600 hover:bg-rose-500 px-3 py-2 rounded-lg text-sm flex items-center gap-1.5 transition">
+          <i data-lucide="log-out" class="w-4 h-4"></i> ออก
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <!-- KPI Cards -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200">
+        <p class="text-xs text-slate-500">เอกสารรับเข้าทั้งหมด</p>
+        <p id="kpiIncoming" class="text-2xl font-bold text-indigo-700 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200">
+        <p class="text-xs text-slate-500">เอกสารส่งออกทั้งหมด</p>
+        <p id="kpiOutgoing" class="text-2xl font-bold text-blue-700 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200">
+        <p class="text-xs text-slate-500">จัดส่งสำเร็จ</p>
+        <p id="kpiDelivered" class="text-2xl font-bold text-emerald-600 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200">
+        <p class="text-xs text-slate-500">เกิน SLA (3 วัน)</p>
+        <p id="kpiSla" class="text-2xl font-bold text-rose-600 mt-1">0</p>
+      </div>
+    </div>
+
+    <!-- Tabs & Action Bar -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div class="flex gap-2">
+          <button id="tabIncoming" onclick="switchTab('incoming')" class="px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white">เอกสารรับเข้า</button>
+          <button id="tabOutgoing" onclick="switchTab('outgoing')" class="px-4 py-2 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200">เอกสารส่งออก</button>
+        </div>
+        <button id="addBtn" onclick="openFormModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-1.5">
+          <i data-lucide="plus" class="w-4 h-4"></i> เพิ่มรายการใหม่
+        </button>
+      </div>
+
+      <!-- Search & Filters -->
+      <div class="flex flex-wrap gap-3">
+        <div class="relative flex-1 min-w-[220px] flex gap-1.5">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5"></i>
+            <input id="searchInput" type="text" oninput="renderTable()" placeholder="ค้นหาชื่อ, เลขพัสดุ, ประเภทเอกสาร..."
+              class="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none">
+          </div>
+          <button onclick="openScanner('searchInput')" title="สแกนบาร์โค้ดเพื่อค้นหา"
+            class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-sm flex items-center gap-1">
+            <i data-lucide="scan-barcode" class="w-4 h-4"></i> สแกน
+          </button>
+        </div>
+        <select id="courierFilter" onchange="renderTable()" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <option value="">ทุกขนส่ง</option>
+          <option>ไปรษณีย์ไทย</option><option>KEX</option><option>Flash Express</option>
+          <option>J&T Express</option><option>แมสเซนเจอร์</option><option>ยื่นด้วยตัวเอง</option>
+        </select>
+        <select id="statusFilter" onchange="renderTable()" class="border border-slate-300 rounded-lg px-3 py-2 text-sm hidden">
+          <option value="">ทุกสถานะ</option>
+          <option>รอจัดส่ง</option><option>กำลังขนส่ง</option><option>จัดส่งสำเร็จ</option><option>ตีกลับ/มีปัญหา</option>
+        </select>
+      </div>
+
+      <!-- Table -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left border-collapse">
+          <thead id="tableHead" class="bg-slate-100 text-slate-600"></thead>
+          <tbody id="tableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- Add/Edit Modal -->
+  <div id="formModal" class="fixed inset-0 bg-slate-900/50 hidden z-40 items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
+      <div class="flex justify-between items-center mb-4">
+        <h2 id="formModalTitle" class="text-lg font-bold">เพิ่มรายการ</h2>
+        <button onclick="closeModal('formModal')" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="docForm" onsubmit="handleSave(event)" class="space-y-3 text-sm"></form>
+    </div>
+  </div>
+
+  <!-- Deliver Confirm Modal -->
+  <div id="deliverModal" class="fixed inset-0 bg-slate-900/50 hidden z-40 items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-sm p-6 space-y-4">
+      <h2 class="text-lg font-bold text-emerald-700 flex items-center gap-2">
+        <i data-lucide="check-circle" class="w-5 h-5"></i> ยืนยันจัดส่งสำเร็จ
+      </h2>
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อผู้เซ็นรับเอกสาร</label>
+        <input id="deliverSignedBy" type="text" placeholder="ระบุชื่อผู้รับ / รปภ. / ฝ่ายบุคคล" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('deliverModal')" class="px-4 py-2 rounded-lg border text-sm">ยกเลิก</button>
+        <button onclick="confirmDeliver()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm">บันทึกสำเร็จ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Barcode Scanner Modal -->
+  <div id="scannerModal" class="fixed inset-0 bg-slate-900/70 hidden z-50 items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-4 space-y-3">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-slate-800 flex items-center gap-2"><i data-lucide="scan-barcode" class="w-5 h-5"></i> สแกนบาร์โค้ด / QR Code</h3>
+        <button onclick="closeScanner()" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="reader" class="w-full min-h-[220px] rounded-lg overflow-hidden bg-black"></div>
+      <div class="border-t border-slate-100 pt-3 space-y-1.5">
+        <label for="barcodeFileInput" class="block text-xs font-medium text-slate-700">
+          สำรอง: ถ่ายรูปหรือเลือกรูปบาร์โค้ดจากเครื่อง
+        </label>
+        <input id="barcodeFileInput" type="file" accept="image/*" capture="environment" onchange="handleBarcodeFile(this)"
+          class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100">
+      </div>
+      <p class="text-xs text-slate-500 text-center">รองรับ Code 128, Code 39, EAN-13 และ QR Code</p>
+    </div>
+  </div>
+
+  <script>
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwZ05_ICCJpJfH1wTcFbWebp-NVBD7c8YmG_smyC5GmblFu0CVLfm-NljALYM7_XcjI/exec';
+    let currentTab = 'incoming';
+    let db = { incoming: [], outgoing: [] };
+    let empId = sessionStorage.getItem('hr_tracker_emp_id') || '';
+    let currentUser = null;
+    let editingId = null;
+    let deliveringId = null;
+    let html5QrCode = null;
+    let scanTargetId = null;
+
+    function canEdit() {
+      return currentUser && (currentUser.role === 'admin' || currentUser.role === 'editor');
+    }
+
+    function canDelete() {
+      return currentUser && currentUser.role === 'admin';
+    }
+
+    function playBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.value = 1000;
+        gain.gain.value = 0.15;
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(); setTimeout(() => osc.stop(), 120);
+      } catch (e) {}
+    }
+
+    function showLoading(show, text = 'กำลังดำเนินการ...') {
+      const el = document.getElementById('loadingOverlay');
+      document.getElementById('loadingText').textContent = text;
+      el.classList.toggle('hidden', !show);
+      el.classList.toggle('flex', show);
+    }
+
+    function showToast(msg, isError = false) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.className = `fixed bottom-4 right-4 z-50 px-4 py-3 rounded-lg shadow-lg text-sm text-white ${isError ? 'bg-rose-600' : 'bg-emerald-600'}`;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 3000);
+    }
+
+    function setConnStatus(text, colorClass) {
+      const el = document.getElementById('connStatus');
+      el.textContent = text;
+      el.className = `px-2 py-0.5 rounded-full text-[11px] ${colorClass}`;
+    }
+
+    function updateUserUI() {
+      const badge = document.getElementById('currentUserBadge');
+      const addBtn = document.getElementById('addBtn');
+      if (currentUser) {
+        badge.textContent = `${currentUser.name} (รหัส ${currentUser.emp_id} • ${currentUser.role})`;
+        addBtn.classList.toggle('hidden', !canEdit());
+      } else {
+        badge.textContent = 'รอเข้าสู่ระบบ';
+        addBtn.classList.add('hidden');
+      }
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const inputId = document.getElementById('empIdInput').value.trim();
+      if (!inputId) return;
+      document.getElementById('loginError').classList.add('hidden');
+      empId = inputId;
+      const ok = await loadData(true);
+      if (ok) {
+        sessionStorage.setItem('hr_tracker_emp_id', empId);
+        document.getElementById('loginScreen').classList.add('hidden');
+        document.getElementById('empIdInput').value = '';
+      }
+    }
+
+    function logout() {
+      empId = '';
+      currentUser = null;
+      sessionStorage.removeItem('hr_tracker_emp_id');
+      db = { incoming: [], outgoing: [] };
+      updateUserUI();
+      renderAll();
+      document.getElementById('loginScreen').classList.remove('hidden');
+      setConnStatus('ออฟไลน์', 'bg-indigo-800 text-[11px]');
+    }
+
+    async function loadData(isLoginCheck = false) {
+      if (!empId) return false;
+      showLoading(true, 'กำลังตรวจสอบรหัสพนักงานและโหลดข้อมูล...');
+      try {
+        const res = await fetch(`${SCRIPT_URL}?api=true&emp_id=${encodeURIComponent(empId)}`);
+        if (!res.ok) throw new Error('Network error');
+        const data = await res.json();
+        if (data.status === 'unauthorized') {
+          if (isLoginCheck) document.getElementById('loginError').classList.remove('hidden');
+          else showToast('รหัสพนักงานไม่ถูกต้องหรือถูกยกเลิกสิทธิ์', true);
+          logout();
+          return false;
+        }
+        currentUser = data.user || null;
+        db.incoming = Array.isArray(data.incoming) ? data.incoming : [];
+        db.outgoing = Array.isArray(data.outgoing) ? data.outgoing : [];
+        updateUserUI();
+        setConnStatus('เชื่อมต่อ Google Sheets แล้ว', 'bg-emerald-600 text-white');
+        renderAll();
+        return true;
+      } catch (err) {
+        setConnStatus('เชื่อมต่อไม่สำเร็จ', 'bg-amber-500 text-white');
+        showToast('ไม่สามารถเชื่อมต่อ Google Sheets ได้', true);
+        return false;
+      } finally {
+        showLoading(false);
+      }
+    }
+
+    async function postToSheet(payload) {
+      showLoading(true, 'กำลังบันทึกลง Google Sheets...');
+      try {
+        const res = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ ...payload, emp_id: empId })
+        });
+        const result = await res.json();
+        if (result.status === 'unauthorized') {
+          showToast('รหัสพนักงานไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่', true);
+          logout();
+          return;
+        }
+        if (result.status === 'forbidden') {
+          showToast(result.message || 'ไม่มีสิทธิ์ทำรายการนี้', true);
+          return;
+        }
+        if (result.status !== 'ok') throw new Error(result.message || 'Save failed');
+        showToast('บันทึกข้อมูลสำเร็จ');
+        await loadData();
+      } catch (err) {
+        showToast('บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ', true);
+      } finally {
+        showLoading(false);
+      }
+    }
+
+    function getTrackingUrl(courier, no) {
+      if (!no) return '';
+      const q = encodeURIComponent(no);
+      if (courier === 'ไปรษณีย์ไทย') return `https://track.thailandpost.co.th/?trackNumber=${q}`;
+      if (courier === 'KEX') return `https://th.kex-express.com/th/track/?track=${q}`;
+      if (courier === 'Flash Express') return `https://www.flashexpress.co.th/fle/tracking?se=${q}`;
+      if (courier === 'J&T Express') return `https://www.jtexpress.co.th/service/track?billCode=${q}`;
+      return '';
+    }
+
+    function nowThai() {
+      const d = new Date();
+      return d.toISOString().slice(0, 16).replace('T', ' ');
+    }
+
+    function isOverSLA(row) {
+      if (row.delivery_status === 'จัดส่งสำเร็จ' || !row.sent_date) return false;
+      const diff = (new Date() - new Date(row.sent_date)) / (1000 * 60 * 60 * 24);
+      return diff > 3;
+    }
+
+    function switchTab(tab) {
+      currentTab = tab;
+      document.getElementById('tabIncoming').className = tab === 'incoming'
+        ? 'px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white'
+        : 'px-4 py-2 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200';
+      document.getElementById('tabOutgoing').className = tab === 'outgoing'
+        ? 'px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white'
+        : 'px-4 py-2 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200';
+      document.getElementById('statusFilter').classList.toggle('hidden', tab === 'incoming');
+      renderTable();
+    }
+
+    function renderAll() {
+      document.getElementById('kpiIncoming').textContent = db.incoming.length;
+      document.getElementById('kpiOutgoing').textContent = db.outgoing.length;
+      document.getElementById('kpiDelivered').textContent = db.outgoing.filter(r => r.delivery_status === 'จัดส่งสำเร็จ').length;
+      document.getElementById('kpiSla').textContent = db.outgoing.filter(isOverSLA).length;
+      renderTable();
+      lucide.createIcons();
+    }
+
+    function renderActions(r, isOutgoing = false) {
+      const btns = [];
+      if (isOutgoing && r.delivery_status !== 'จัดส่งสำเร็จ' && canEdit()) {
+        btns.push(`<button onclick="openDeliverModal('${r.id}')" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded hover:bg-emerald-700">สำเร็จ</button>`);
+      }
+      if (canEdit()) {
+        btns.push(`<button onclick="openFormModal('${r.id}')" class="px-2 py-1 text-xs bg-amber-100 text-amber-800 rounded hover:bg-amber-200">แก้ไข</button>`);
+      }
+      if (canDelete()) {
+        btns.push(`<button onclick="deleteRow('${r.id}')" class="px-2 py-1 text-xs bg-rose-100 text-rose-700 rounded hover:bg-rose-200">ลบ</button>`);
+      }
+      return btns.length ? btns.join(' ') : '<span class="text-xs text-slate-400">ดูได้อย่างเดียว</span>';
+    }
+
+    function renderTable() {
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const courier = document.getElementById('courierFilter').value;
+      const status = document.getElementById('statusFilter').value;
+      const head = document.getElementById('tableHead');
+      const body = document.getElementById('tableBody');
+
+      if (currentTab === 'incoming') {
+        head.innerHTML = `<tr>
+          <th class="p-3">วันที่รับเข้า</th><th class="p-3">ชื่อ-สกุล</th><th class="p-3">ประเภทเอกสาร</th>
+          <th class="p-3">ประเภทขนส่ง</th><th class="p-3">เลขพัสดุ</th><th class="p-3">ผู้รับ</th><th class="p-3 text-right">จัดการ</th>
+        </tr>`;
+        const rows = db.incoming.filter(r =>
+          (!courier || r.courier_type === courier) &&
+          (!q || JSON.stringify(r).toLowerCase().includes(q))
+        );
+        body.innerHTML = rows.length ? rows.map(r => {
+          const url = getTrackingUrl(r.courier_type, r.tracking_no);
+          return `<tr class="hover:bg-slate-50">
+            <td class="p-3 whitespace-nowrap">${r.received_date || ''}</td>
+            <td class="p-3 font-medium">${r.full_name || ''}</td>
+            <td class="p-3">${r.doc_type || ''}</td>
+            <td class="p-3">${r.courier_type || ''}</td>
+            <td class="p-3 whitespace-nowrap">${r.tracking_no || '-'} ${url ? `<a href="${url}" target="_blank" class="ml-1 text-indigo-600 text-xs underline">เช็กพัสดุ</a>` : ''}</td>
+            <td class="p-3">${r.receiver_name || ''}</td>
+            <td class="p-3 text-right whitespace-nowrap space-x-1">${renderActions(r, false)}</td>
+          </tr>`;
+        }).join('') : `<tr><td colspan="7" class="p-6 text-center text-slate-400">ไม่พบข้อมูลเอกสารรับเข้า</td></tr>`;
+      } else {
+        head.innerHTML = `<tr>
+          <th class="p-3">วันที่ส่ง</th><th class="p-3">ชื่อ-สกุล</th><th class="p-3">ประเภทเอกสาร</th>
+          <th class="p-3">ส่งถึง</th><th class="p-3">ขนส่ง/เลขพัสดุ</th><th class="p-3">สถานะ</th>
+          <th class="p-3">จัดส่งสำเร็จ / ผู้เซ็นรับ</th><th class="p-3 text-right">จัดการ</th>
+        </tr>`;
+        const rows = db.outgoing.filter(r =>
+          (!courier || r.courier_type === courier) &&
+          (!status || r.delivery_status === status) &&
+          (!q || JSON.stringify(r).toLowerCase().includes(q))
+        );
+        body.innerHTML = rows.length ? rows.map(r => {
+          const url = getTrackingUrl(r.courier_type, r.tracking_no);
+          const sla = isOverSLA(r);
+          const badge = r.delivery_status === 'จัดส่งสำเร็จ' ? 'bg-emerald-100 text-emerald-700'
+            : r.delivery_status === 'ตีกลับ/มีปัญหา' ? 'bg-rose-100 text-rose-700'
+            : 'bg-blue-100 text-blue-700';
+          return `<tr class="hover:bg-slate-50">
+            <td class="p-3 whitespace-nowrap">${r.sent_date || ''} ${sla ? `<span class="block text-[10px] text-rose-600 font-bold">เกิน SLA 3 วัน</span>` : ''}</td>
+            <td class="p-3 font-medium">${r.full_name || ''}</td>
+            <td class="p-3">${r.doc_type || ''}</td>
+            <td class="p-3">${r.recipient || ''}</td>
+            <td class="p-3 whitespace-nowrap"><div class="text-xs text-slate-500">${r.courier_type || ''}</div>${r.tracking_no || '-'} ${url ? `<a href="${url}" target="_blank" class="ml-1 text-indigo-600 text-xs underline">เช็กพัสดุ</a>` : ''}</td>
+            <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs font-medium ${badge}">${r.delivery_status || 'รอจัดส่ง'}</span></td>
+            <td class="p-3 text-xs"><div>${r.delivered_date || '-'}</div><div class="text-slate-500">${r.signed_by || ''}</div></td>
+            <td class="p-3 text-right whitespace-nowrap space-x-1">${renderActions(r, true)}</td>
+          </tr>`;
+        }).join('') : `<tr><td colspan="8" class="p-6 text-center text-slate-400">ไม่พบข้อมูลเอกสารส่งออก</td></tr>`;
+      }
+      lucide.createIcons();
+    }
+
+    function openFormModal(id = null) {
+      if (!canEdit()) return showToast('ไม่มีสิทธิ์เพิ่มหรือแก้ไขข้อมูล', true);
+      editingId = id;
+      const form = document.getElementById('docForm');
+      const today = new Date().toISOString().slice(0, 10);
+      const item = id ? db[currentTab].find(r => String(r.id) === String(id)) : {};
+      document.getElementById('formModalTitle').textContent = (id ? 'แก้ไข' : 'เพิ่ม') + (currentTab === 'incoming' ? 'เอกสารรับเข้า' : 'เอกสารส่งออก');
+
+      if (currentTab === 'incoming') {
+        form.innerHTML = `
+          <div><label class="block text-xs mb-1">วันที่รับเข้า</label><input name="received_date" type="date" required value="${item.received_date || today}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div><label class="block text-xs mb-1">ชื่อ-สกุล</label><input name="full_name" required value="${item.full_name || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div><label class="block text-xs mb-1">ประเภทเอกสาร</label><input name="doc_type" required value="${item.doc_type || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div><label class="block text-xs mb-1">ประเภทขนส่ง</label><select name="courier_type" class="w-full border rounded-lg px-3 py-2">
+            ${['ไปรษณีย์ไทย','KEX','Flash Express','J&T Express','แมสเซนเจอร์','ยื่นด้วยตัวเอง'].map(c => `<option ${item.courier_type === c ? 'selected' : ''}>${c}</option>`).join('')}
+          </select></div>
+          <div><label class="block text-xs mb-1">เลขพัสดุ</label><div class="flex gap-1.5">
+            <input id="formTrackingNo" name="tracking_no" value="${item.tracking_no || ''}" onkeydown="if(event.key==='Enter')event.preventDefault()" class="flex-1 border rounded-lg px-3 py-2">
+            <button type="button" onclick="openScanner('formTrackingNo')" class="px-3 bg-slate-800 text-white rounded-lg text-xs">สแกน</button>
+          </div></div>
+          <div><label class="block text-xs mb-1">ผู้รับ</label><input name="receiver_name" required value="${item.receiver_name || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeModal('formModal')" class="px-4 py-2 border rounded-lg">ยกเลิก</button>
+            <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-lg">บันทึก</button>
+          </div>`;
+      } else {
+        form.innerHTML = `
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-xs mb-1">วันที่ส่ง</label><input name="sent_date" type="date" required value="${item.sent_date || today}" class="w-full border rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs mb-1">สถานะการจัดส่ง</label><select name="delivery_status" class="w-full border rounded-lg px-3 py-2">
+              ${['รอจัดส่ง','กำลังขนส่ง','จัดส่งสำเร็จ','ตีกลับ/มีปัญหา'].map(s => `<option ${item.delivery_status === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select></div>
+          </div>
+          <div><label class="block text-xs mb-1">ชื่อ-สกุล</label><input name="full_name" required value="${item.full_name || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div><label class="block text-xs mb-1">ประเภทเอกสาร</label><input name="doc_type" required value="${item.doc_type || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div><label class="block text-xs mb-1">ส่งถึง</label><input name="recipient" required value="${item.recipient || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div><label class="block text-xs mb-1">ประเภทขนส่ง</label><select name="courier_type" class="w-full border rounded-lg px-3 py-2">
+            ${['ไปรษณีย์ไทย','KEX','Flash Express','J&T Express','แมสเซนเจอร์','ยื่นด้วยตัวเอง'].map(c => `<option ${item.courier_type === c ? 'selected' : ''}>${c}</option>`).join('')}
+          </select></div>
+          <div><label class="block text-xs mb-1">เลขพัสดุ</label><div class="flex gap-1.5">
+            <input id="formTrackingNo" name="tracking_no" value="${item.tracking_no || ''}" onkeydown="if(event.key==='Enter')event.preventDefault()" class="flex-1 border rounded-lg px-3 py-2">
+            <button type="button" onclick="openScanner('formTrackingNo')" class="px-3 bg-slate-800 text-white rounded-lg text-xs">สแกน</button>
+          </div></div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-xs mb-1">วันที่จัดส่งสำเร็จ</label><input name="delivered_date" value="${item.delivered_date || ''}" placeholder="อัตโนมัติเมื่อสำเร็จ" class="w-full border rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs mb-1">ผู้เซ็นรับ</label><input name="signed_by" value="${item.signed_by || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          </div>
+          <div><label class="block text-xs mb-1">หมายเหตุ</label><input name="note" value="${item.note || ''}" class="w-full border rounded-lg px-3 py-2"></div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeModal('formModal')" class="px-4 py-2 border rounded-lg">ยกเลิก</button>
+            <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-lg">บันทึก</button>
+          </div>`;
+      }
+      document.getElementById('formModal').classList.remove('hidden');
+      document.getElementById('formModal').classList.add('flex');
+    }
+
+    async function handleSave(e) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd.entries());
+      data.id = editingId || String(Date.now());
+      if (currentTab === 'outgoing') data.last_updated = nowThai();
+      closeModal('formModal');
+      await postToSheet({ action: editingId ? 'update' : 'add', type: currentTab, data });
+    }
+
+    function openDeliverModal(id) {
+      if (!canEdit()) return showToast('ไม่มีสิทธิ์อัปเดตสถานะ', true);
+      deliveringId = id;
+      document.getElementById('deliverSignedBy').value = '';
+      document.getElementById('deliverModal').classList.remove('hidden');
+      document.getElementById('deliverModal').classList.add('flex');
+    }
+
+    async function confirmDeliver() {
+      const item = db.outgoing.find(r => String(r.id) === String(deliveringId));
+      if (!item) return;
+      const updated = { ...item, delivery_status: 'จัดส่งสำเร็จ', delivered_date: nowThai(), last_updated: nowThai(), signed_by: document.getElementById('deliverSignedBy').value };
+      closeModal('deliverModal');
+      await postToSheet({ action: 'update', type: 'outgoing', data: updated });
+    }
+
+    async function deleteRow(id) {
+      if (!canDelete()) return showToast('เฉพาะหัวหน้า HR เท่านั้นที่ลบรายการได้', true);
+      if (!confirm('ยืนยันการลบรายการนี้?')) return;
+      await postToSheet({ action: 'delete', type: currentTab, id });
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+      document.getElementById(id).classList.remove('flex');
+    }
+
+    function applyScannedValue(text, label) {
+      playBeep();
+      const input = document.getElementById(scanTargetId);
+      if (input) {
+        input.value = text;
+        if (scanTargetId === 'searchInput') renderTable();
+      }
+      closeScanner();
+      showToast(`${label}: ${text}`);
+    }
+
+    function openScanner(targetId) {
+      scanTargetId = targetId;
+      const fileInput = document.getElementById('barcodeFileInput');
+      if (fileInput) fileInput.value = '';
+      document.getElementById('scannerModal').classList.remove('hidden');
+      document.getElementById('scannerModal').classList.add('flex');
+      html5QrCode = new Html5Qrcode("reader");
+      html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 150 } },
+        (text) => applyScannedValue(text, 'สแกนสำเร็จ')
+      ).catch(() => showToast('เปิดกล้องสดไม่ได้ สามารถใช้ปุ่มถ่ายรูป/เลือกรูปด้านล่างแทนได้', true));
+    }
+
+    async function handleBarcodeFile(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      let tempScanner = null;
+      try {
+        if (html5QrCode) {
+          try { await html5QrCode.stop(); } catch (e) {}
+          try { await html5QrCode.clear(); } catch (e) {}
+          html5QrCode = null;
+        }
+        tempScanner = new Html5Qrcode("reader");
+        const text = await tempScanner.scanFile(file, true);
+        applyScannedValue(text, 'สแกนจากรูปสำเร็จ');
+      } catch (e) {
+        showToast('อ่านบาร์โค้ดจากรูปไม่สำเร็จ ลองถ่ายให้ชัดขึ้นหรือกรอกเลขเอง', true);
+      } finally {
+        if (tempScanner) {
+          try { await tempScanner.clear(); } catch (e) {}
+        }
+        input.value = '';
+      }
+    }
+
+    function closeScanner() {
+      if (html5QrCode) {
+        html5QrCode.stop().then(() => html5QrCode.clear()).catch(() => {});
+        html5QrCode = null;
+      }
+      closeModal('scannerModal');
+    }
+
+    function exportCSV() {
+      const rows = db[currentTab];
+      if (!rows.length) return showToast('ไม่มีข้อมูลสำหรับส่งออก', true);
+      const cols = currentTab === 'incoming'
+        ? [['received_date','วันที่รับเข้า'],['full_name','ชื่อ-สกุล'],['doc_type','ประเภทเอกสาร'],['courier_type','ประเภทขนส่ง'],['tracking_no','เลขพัสดุ'],['receiver_name','ผู้รับ']]
+        : [['sent_date','วันที่ส่ง'],['full_name','ชื่อ-สกุล'],['doc_type','ประเภทเอกสาร'],['recipient','ส่งถึง'],['courier_type','ประเภทขนส่ง'],['tracking_no','เลขพัสดุ'],['delivery_status','สถานะการจัดส่ง'],['delivered_date','วันที่จัดส่งสำเร็จ'],['signed_by','ผู้เซ็นรับ'],['last_updated','อัปเดตล่าสุด'],['note','หมายเหตุ']];
+      const csv = '\uFEFF' + [cols.map(c => c[1]).join(','), ...rows.map(r => cols.map(c => `"${String(r[c[0]] || '').replace(/"/g,'""')}"`).join(','))].join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      a.download = `hr_documents_${currentTab}_${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+    }
+
+    updateUserUI();
+    lucide.createIcons();
+    if (empId) {
+      document.getElementById('loginScreen').classList.add('hidden');
+      loadData();
+    }
+  </script>
+</body>
+</html>
