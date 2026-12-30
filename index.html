@@ -170,11 +170,13 @@
   </div>
 
   <!-- Barcode Scanner Modal -->
-  <div id="scannerModal" class="fixed inset-0 bg-slate-900/70 hidden z-50 items-center justify-center p-4">
+  <div id="scannerModal" onclick="if(event.target===this) closeScanner()" class="fixed inset-0 bg-slate-900/70 hidden z-50 items-center justify-center p-4">
     <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-4 space-y-3">
       <div class="flex justify-between items-center">
         <h3 class="font-bold text-slate-800 flex items-center gap-2"><i data-lucide="scan-barcode" class="w-5 h-5"></i> สแกนบาร์โค้ด / QR Code</h3>
-        <button onclick="closeScanner()" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+        <button type="button" onclick="closeScanner()" aria-label="ปิดกล้อง" class="text-slate-500 hover:text-slate-800 p-1 rounded-lg hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
       </div>
       <div id="reader" class="w-full min-h-[220px] rounded-lg overflow-hidden bg-black"></div>
       <div class="border-t border-slate-100 pt-3 space-y-1.5">
@@ -184,7 +186,12 @@
         <input id="barcodeFileInput" type="file" accept="image/*" capture="environment" onchange="handleBarcodeFile(this)"
           class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100">
       </div>
-      <p class="text-xs text-slate-500 text-center">รองรับ Code 128, Code 39, EAN-13 และ QR Code</p>
+      <div class="flex items-center justify-between pt-1">
+        <p class="text-xs text-slate-500">Code 128, Code 39, EAN-13, QR</p>
+        <button type="button" onclick="closeScanner()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium">
+          ปิดกล้อง
+        </button>
+      </div>
     </div>
   </div>
 
@@ -197,6 +204,7 @@
     let editingId = null;
     let deliveringId = null;
     let html5QrCode = null;
+    let scannerSessionId = 0;
     let scanTargetId = null;
 
     function canEdit() {
@@ -281,7 +289,7 @@
       if (!empId) return false;
       showLoading(true, 'กำลังตรวจสอบรหัสพนักงานและโหลดข้อมูล...');
       try {
-        const res = await fetch(`${SCRIPT_URL}?api=true&emp_id=${encodeURIComponent(empId)}`);
+        const res = await fetch(`${SCRIPT_URL}?api=true&emp_id=${encodeURIComponent(empId)}&_t=${Date.now()}`);
         if (!res.ok) throw new Error('Network error');
         const data = await res.json();
         if (data.status === 'unauthorized') {
@@ -308,27 +316,48 @@
 
     async function postToSheet(payload) {
       showLoading(true, 'กำลังบันทึกลง Google Sheets...');
+      const bodyStr = JSON.stringify({ ...payload, emp_id: empId });
       try {
         const res = await fetch(SCRIPT_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ ...payload, emp_id: empId })
+          body: bodyStr
         });
-        const result = await res.json();
-        if (result.status === 'unauthorized') {
+        const text = await res.text();
+        let result = null;
+        try { result = JSON.parse(text); } catch (e) {}
+
+        if (result && result.status === 'unauthorized') {
           showToast('รหัสพนักงานไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่', true);
           logout();
           return;
         }
-        if (result.status === 'forbidden') {
+        if (result && result.status === 'forbidden') {
           showToast(result.message || 'ไม่มีสิทธิ์ทำรายการนี้', true);
           return;
         }
-        if (result.status !== 'ok') throw new Error(result.message || 'Save failed');
+        if (result && result.status === 'error') {
+          showToast('บันทึกไม่สำเร็จ: ' + (result.message || ''), true);
+          return;
+        }
+
         showToast('บันทึกข้อมูลสำเร็จ');
+        await new Promise(r => setTimeout(r, 500));
         await loadData();
       } catch (err) {
-        showToast('บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ', true);
+        try {
+          await fetch(SCRIPT_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: bodyStr
+          });
+          showToast('ส่งข้อมูลแล้ว กำลังอัปเดตตาราง...');
+          await new Promise(r => setTimeout(r, 900));
+          await loadData();
+        } catch (err2) {
+          showToast('บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อและสิทธิ์ Apps Script', true);
+        }
       } finally {
         showLoading(false);
       }
@@ -555,49 +584,83 @@
       showToast(`${label}: ${text}`);
     }
 
+    async function stopScannerInstance(instance) {
+      if (!instance) return;
+      try {
+        if (instance.isScanning) await instance.stop();
+      } catch (e) {}
+      try {
+        await instance.clear();
+      } catch (e) {}
+    }
+
     function openScanner(targetId) {
       scanTargetId = targetId;
+      scannerSessionId += 1;
+      const sessionId = scannerSessionId;
+
       const fileInput = document.getElementById('barcodeFileInput');
       if (fileInput) fileInput.value = '';
+      document.getElementById('reader').innerHTML = '';
+
       document.getElementById('scannerModal').classList.remove('hidden');
       document.getElementById('scannerModal').classList.add('flex');
-      html5QrCode = new Html5Qrcode("reader");
-      html5QrCode.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 250, height: 150 } },
-        (text) => applyScannedValue(text, 'สแกนสำเร็จ')
-      ).catch(() => showToast('เปิดกล้องสดไม่ได้ สามารถใช้ปุ่มถ่ายรูป/เลือกรูปด้านล่างแทนได้', true));
+      lucide.createIcons();
+
+      const oldInstance = html5QrCode;
+      html5QrCode = null;
+      stopScannerInstance(oldInstance).finally(() => {
+        if (scannerSessionId !== sessionId) return;
+        const instance = new Html5Qrcode("reader");
+        html5QrCode = instance;
+        instance.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 150 } },
+          (text) => {
+            if (scannerSessionId !== sessionId) return;
+            applyScannedValue(text, 'สแกนสำเร็จ');
+          }
+        ).catch(() => {
+          if (scannerSessionId === sessionId) {
+            showToast('เปิดกล้องสดไม่ได้ สามารถใช้ปุ่มถ่ายรูป/เลือกรูปด้านล่างแทนได้', true);
+          }
+        });
+      });
     }
 
     async function handleBarcodeFile(input) {
       const file = input.files && input.files[0];
       if (!file) return;
+      const sessionId = scannerSessionId;
       let tempScanner = null;
       try {
-        if (html5QrCode) {
-          try { await html5QrCode.stop(); } catch (e) {}
-          try { await html5QrCode.clear(); } catch (e) {}
-          html5QrCode = null;
-        }
+        const current = html5QrCode;
+        html5QrCode = null;
+        await stopScannerInstance(current);
+        if (scannerSessionId !== sessionId) return;
+
         tempScanner = new Html5Qrcode("reader");
         const text = await tempScanner.scanFile(file, true);
-        applyScannedValue(text, 'สแกนจากรูปสำเร็จ');
-      } catch (e) {
-        showToast('อ่านบาร์โค้ดจากรูปไม่สำเร็จ ลองถ่ายให้ชัดขึ้นหรือกรอกเลขเอง', true);
-      } finally {
-        if (tempScanner) {
-          try { await tempScanner.clear(); } catch (e) {}
+        if (scannerSessionId === sessionId) {
+          applyScannedValue(text, 'สแกนจากรูปสำเร็จ');
         }
+      } catch (e) {
+        if (scannerSessionId === sessionId) {
+          showToast('อ่านบาร์โค้ดจากรูปไม่สำเร็จ ลองถ่ายให้ชัดขึ้นหรือกรอกเลขเอง', true);
+        }
+      } finally {
+        await stopScannerInstance(tempScanner);
         input.value = '';
       }
     }
 
     function closeScanner() {
-      if (html5QrCode) {
-        html5QrCode.stop().then(() => html5QrCode.clear()).catch(() => {});
-        html5QrCode = null;
-      }
+      scannerSessionId += 1;
       closeModal('scannerModal');
+      const instance = html5QrCode;
+      html5QrCode = null;
+      document.getElementById('reader').innerHTML = '';
+      stopScannerInstance(instance);
     }
 
     function exportCSV() {
